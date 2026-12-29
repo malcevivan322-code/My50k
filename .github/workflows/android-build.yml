@@ -30,8 +30,60 @@ jobs:
         run: |
           unzip -q My50K_phone_build.zip -d extracted
           PROJECT_DIR=$(find extracted -name settings.gradle -printf '%h\n' | head -n 1)
-          echo "PROJECT_DIR=$PROJECT_DIR" >> $GITHUB_ENV
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "ERROR: settings.gradle not found"
+            exit 1
+          fi
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
           echo "Project directory: $PROJECT_DIR"
+
+      - name: Fix widget description
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+
+          root = Path(os.environ["PROJECT_DIR"])
+          xml_file = root / "app/src/main/res/xml/savings_widget_info.xml"
+          strings_file = root / "app/src/main/res/values/strings.xml"
+
+          if not xml_file.exists():
+              raise SystemExit(f"Widget XML not found: {xml_file}")
+
+          xml = xml_file.read_text(encoding="utf-8")
+          xml, count = re.subn(
+              r'android:description\s*=\s*"[^"]*"',
+              'android:description="@string/app_widget_description"',
+              xml
+          )
+
+          if count == 0:
+              raise SystemExit("Could not find android:description in widget XML")
+
+          xml_file.write_text(xml, encoding="utf-8")
+
+          strings_file.parent.mkdir(parents=True, exist_ok=True)
+
+          if strings_file.exists():
+              strings = strings_file.read_text(encoding="utf-8")
+              if 'name="app_widget_description"' not in strings:
+                  strings = strings.replace(
+                      "</resources>",
+                      '    <string name="app_widget_description">Баланс и прогресс накоплений Мои 50K</string>\n</resources>'
+                  )
+                  strings_file.write_text(strings, encoding="utf-8")
+          else:
+              strings_file.write_text(
+                  '<?xml version="1.0" encoding="utf-8"?>\n'
+                  '<resources>\n'
+                  '    <string name="app_widget_description">Баланс и прогресс накоплений Мои 50K</string>\n'
+                  '</resources>\n',
+                  encoding="utf-8"
+              )
+
+          print("Widget description fixed successfully")
+          PY
 
       - name: Build APK
         run: gradle --no-daemon assembleDebug
@@ -42,3 +94,4 @@ jobs:
         with:
           name: My50K-debug-apk
           path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
